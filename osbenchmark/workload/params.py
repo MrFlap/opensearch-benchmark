@@ -1401,6 +1401,8 @@ class BulkVectorsFromDataSetParamSource(VectorDataSetPartitionParamSource):
             self.PARAMS_NAME_ID_FIELD_NAME, params, self.DEFAULT_ID_FIELD_NAME
         )
         self.filter_attributes: List[Any] = params.get("filter_attributes", [])
+        # for proto-bulk-vector-data-set: how the gRPC request carries the documents (see ProtoVectorBulkHelper)
+        self.document_format: Optional[str] = params.get("document-format")
 
         self.action_buffer = None
         self.num_nested_vectors = 10
@@ -1624,7 +1626,10 @@ class BulkVectorsFromDataSetParamSource(VectorDataSetPartitionParamSource):
             self.current += size
         self.task_progress = (self.current / self.total, '%')
 
-        return {"body": body, "retries": self.retries, "size": size, "action-metadata-present": True}
+        bulk = {"body": body, "retries": self.retries, "size": size, "action-metadata-present": True}
+        if self.document_format:
+            bulk.update({"document-format": self.document_format, "field": self.field_name})
+        return bulk
 
 
 def get_target(workload, params):

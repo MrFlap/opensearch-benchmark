@@ -138,7 +138,7 @@ install_requires = [
     "pydantic_core==2.50.1",
     # License: Apache 2.0
     # gRPC & proto deps
-    "opensearch-protobufs==1.2.0",
+    "opensearch-protobufs==1.7.0",  # extra_field_values; the version OpenSearch 3.11 serves
     # License: MIT
     # CBOR binary document format for gRPC bulk operations
     "cbor2==6.0.1"

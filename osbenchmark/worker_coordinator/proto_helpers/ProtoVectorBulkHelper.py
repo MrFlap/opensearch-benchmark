@@ -1,9 +1,12 @@
 import json
 
 import cbor2
+import numpy as np
 from opensearch.protobufs.schemas import common_pb2
 
-SUPPORTED_FORMATS = ("json", "cbor")
+# extra-field-values: the vector goes outside the document, as packed little-endian floats in the request's
+# extra_field_values (OpenSearch#20635), so the cluster never parses it from JSON
+SUPPORTED_FORMATS = ("json", "cbor", "extra-field-values")
 
 
 def _serialize_doc_dict(doc_dict, doc_format):
@@ -28,7 +31,8 @@ class ProtoVectorBulkHelper:
         Consumed from params dictionary:
         * ``body``: list of alternating [action_dict, doc_dict, ...] pairs
         * ``index``: index name
-        * ``document-format``: "json" or "cbor" (default "json")
+        * ``document-format``: "json", "cbor" or "extra-field-values" (default "json")
+        * ``field``: the vector field, for "extra-field-values"
         """
         index = params.get("index")
         doc_format = params.get("document-format", "json")
@@ -49,14 +53,28 @@ class ProtoVectorBulkHelper:
         if index:
             request.index = index
 
-        op_container = common_pb2.OperationContainer()
-        op_container.index.CopyFrom(common_pb2.IndexOperation())
+        field = params.get("field")
+        if doc_format == "extra-field-values" and not field:
+            raise ValueError("document-format [extra-field-values] needs the vector [field]")
 
-        # body is [action, doc, action, doc, ...] — take every other element starting at index 1
-        for doc_dict in body[1::2]:
+        # body is [action, doc, action, doc, ...]
+        for action, doc_dict in zip(body[0::2], body[1::2]):
             request_body = common_pb2.BulkRequestBody()
-            request_body.object = _serialize_doc_dict(doc_dict, doc_format)
-            request_body.operation_container.CopyFrom(op_container)
+            # the doc id from the action metadata (the data set row; search recall matches on it)
+            metadata = action.get("index") or action.get("create") or {}
+            if "_id" in metadata:
+                request_body.operation_container.index.x_id = str(metadata["_id"])
+            else:
+                request_body.operation_container.index.CopyFrom(common_pb2.IndexOperation())
+            if doc_format == "extra-field-values":
+                doc_dict = dict(doc_dict)
+                vector = np.asarray(doc_dict.pop(field), dtype="<f4")
+                request_body.extra_field_values[field].float_array_value.binary_le.CopyFrom(
+                    common_pb2.FloatBinaryLE(bytes_le=vector.tobytes(), dimension=len(vector))
+                )
+                request_body.object = _serialize_doc_dict(doc_dict, "json")
+            else:
+                request_body.object = _serialize_doc_dict(doc_dict, doc_format)
             request.bulk_request_body.append(request_body)
 
         return request

@@ -6,6 +6,7 @@
 
 import json
 import random
+import struct
 from unittest import TestCase
 
 import cbor2
@@ -47,6 +48,24 @@ class ProtoVectorBulkHelperTests(TestCase):
         self.assertEqual(doc0, {"target_field": [0.0, 1.0, 2.0, 3.0]})
         doc1 = cbor2.loads(result.bulk_request_body[1].object)
         self.assertEqual(doc1, {"target_field": [0.0, 1.0, 2.0, 3.0]})
+
+    def test_build_proto_request_extra_field_values(self):
+        body = self._make_vector_body(num_docs=2, dim=3)
+        params = {"index": "target_index", "body": body, "document-format": "extra-field-values", "field": "target_field"}
+
+        result = ProtoVectorBulkHelper.build_proto_request(params)
+
+        self.assertEqual(len(result.bulk_request_body), 2)
+        for i, request_body in enumerate(result.bulk_request_body):
+            self.assertEqual(request_body.operation_container.index.x_id, str(i))
+            self.assertEqual(json.loads(request_body.object), {})  # the vector is not in the document
+            packed = request_body.extra_field_values["target_field"].float_array_value.binary_le
+            self.assertEqual(packed.dimension, 3)
+            self.assertEqual(packed.bytes_le, struct.pack("<3f", 0.0, 1.0, 2.0))
+        self.assertEqual(body[1], {"target_field": [0.0, 1.0, 2.0]})  # the caller's documents are unchanged
+
+        with self.assertRaises(ValueError):
+            ProtoVectorBulkHelper.build_proto_request({"body": body, "document-format": "extra-field-values"})
 
     def test_build_proto_request_extracts_index_from_action_metadata(self):
         body = [
